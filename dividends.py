@@ -26,23 +26,30 @@ __license__ = "MIT License"
 nyse = calender.get_calendar("NYSE")
 
 
-class SCHEDULE(IntEnum):
-    ANNUAL, SEMIANNUAL, QUARTERLY, MONTHLY, WEEKLY = (1, 2, 4, 12, 52)
+class DividendError(Exception): pass
+class DatesError(DividendError): pass
+class Frequency(IntEnum): ANNUAL, SEMIANNUAL, QUARTERLY, MONTHLY, WEEKLY = (1, 2, 4, 12, 52)
 
 
 @dataclass(frozen=True)
-class Dates: ex: Date; pay: Date
+class Dates:
+    ex: Date; pay: Date
+
+    def __post_init__(self):
+        if self.pay < self.ex: raise DatesError()
+
 
 @dataclass(frozen=True)
-class Dividend: dates: Dates; amount: float
+class Dividend:
+    dates: Dates; amount: float
 
 
 class DividendsMeta(RegistryMeta, ABCMeta):
     def __init__(cls, *args, **kwargs):
-        schedule = kwargs.get("schedule", getattr(cls, "schedule", None))
+        frequency = kwargs.get("frequency", getattr(cls, "frequency", None))
         ticker = kwargs.get("ticker", getattr(cls, "ticker", None))
         super().__init__(*args, register=ticker, **kwargs)
-        cls.schedule = schedule
+        cls.frequency = frequency
         cls.ticker = ticker
 
 
@@ -60,7 +67,7 @@ class Dividends(ABC, metaclass=DividendsMeta):
     def dates(cls, start, stop): pass
 
 
-class SPYDividends(Dividends, ticker="SPY", schedule=SCHEDULE.QUARTERLY):
+class SPYDividends(Dividends, ticker="SPY", frequency=Frequency.QUARTERLY):
     @classmethod
     def dates(cls, start, stop):
         start = pd.Timestamp(start).normalize()
@@ -73,6 +80,7 @@ class SPYDividends(Dividends, ticker="SPY", schedule=SCHEDULE.QUARTERLY):
             paystart = month + pd.offsets.MonthBegin(1)
             paystop = paystart + pd.offsets.MonthEnd(0)
             paydate = nyse.valid_days(paystart, paystop)[-1].tz_localize(None)
-            yield Dates(exdate, paydate)
+            yield Dates(exdate.date(), paydate.date())
+
 
 
