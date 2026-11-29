@@ -19,7 +19,7 @@ from datetime import timedelta as Timedelta
 
 __version__ = "1.0.0"
 __author__ = "Jack Kirby Cook"
-__all__ = ["Interest", "Dividend", "Carry"]
+__all__ = ["Interest"]
 __copyright__ = "Copyright 2026, Jack Kirby Cook"
 __license__ = "MIT License"
 
@@ -27,25 +27,8 @@ __license__ = "MIT License"
 nyse = calenders.get_calendar("NYSE")
 
 
-class CarryError(Exception): pass
-class ArbitrageError(Exception): pass
-class CurveLimitError(Exception): pass
-
-
-class BASIS(IntEnum):
-    TRADING = 252
-    CALENDER = 365
-
-class COMPOUNDING(IntEnum):
-    ANNUAL = 1
-    SEMIANNUAL = 2
-    QUARTERLY = 4
-    MONTHLY = 12
-    WEEKLY = 52
-
-
-@dataclass(frozen=True)
-class Dividend: date: Date; amount: float
+class COMPOUNDING(IntEnum): ANNUAL, SEMIANNUAL, QUARTERLY, MONTHLY, WEEKLY = (1, 2, 4, 12, 52)
+class DAYS(IntEnum): TRADING, CALENDER = (252, 365)
 
 
 @dataclass(frozen=True)
@@ -65,7 +48,7 @@ class Rate:
     @property
     def maturity(self): return self.today + self.tenure
     @property
-    def tau(self): return self.trading / int(BASIS.TRADING)
+    def tau(self): return self.trading / int(DAYS.TRADING)
 
 
 @dataclass(frozen=True)
@@ -75,7 +58,7 @@ class Interest:
 
     def discount(self, date):
         trading = len(nyse.valid_days(start_date=self.today, end_date=date))
-        tau = int(trading) / int(BASIS.TRADING)
+        tau = int(trading) / int(DAYS.TRADING)
         taus = np.array(rate.tau for rate in self.rates)
         discounts = np.array(rate.discount for rate in self.rates)
         x = np.r_[0.0, taus]
@@ -102,18 +85,6 @@ class Interest:
         return cls(rates, today)
 
 
-@dataclass(frozen=True)
-class Carry:
-    dividends: tuple[Dividend]
-    interest: Interest
-    today: Date
-
-    def forward(self, spot, date):
-        function = lambda dividend: dividend.amount * self.interest.discount(dividend.date)
-        dividends = sum(function(dividend) for dividend in self.dividends if self.today < dividend.date < date)
-        discount = self.interest.discount(date)
-        if spot <= dividends: raise ArbitrageError()
-        return (spot - dividends) / discount
 
 
 
