@@ -30,7 +30,8 @@ nyse = calenders.get_calendar("NYSE")
 class InterestError(Exception): pass
 class DatesError(InterestError): pass
 class RatesError(InterestError): pass
-class COMPOUNDING(IntEnum): ANNUAL, SEMIANNUAL, QUARTERLY, MONTHLY, WEEKLY = (1, 2, 4, 12, 52)
+
+class Compounding(IntEnum): ANNUAL, SEMIANNUAL, QUARTERLY, MONTHLY, WEEKLY = (1, 2, 4, 12, 52)
 
 
 @dataclass(frozen=True)
@@ -40,26 +41,26 @@ class Rate:
     today: Date
 
     @property
-    def annual(self): return np.exp(self.zero) - 1
-    @property
     def discount(self): return 1 / np.exp(self.zero * self.tau)
     @property
     def maturity(self): return self.today + self.tenure
+    @property
+    def annual(self): return np.exp(self.zero) - 1
     @property
     def tau(self): return int(self.tenure.days) / 356
 
 
 @dataclass(frozen=True)
 class Interest:
-    rates: tuple[Rate, ...]
+    curve: tuple[Rate, ...]
     today: Date
 
     def discount(self, date):
         if date < self.today: raise DatesError()
         if date == self.today: return 1.0
         tau = (date - self.today).days / 356
-        taus = np.fromiter((rate.tau for rate in self.rates), dtype=float)
-        discounts = np.fromiter((rate.discount for rate in self.rates), dtype=float)
+        taus = np.fromiter((rate.tau for rate in self.curve), dtype=float)
+        discounts = np.fromiter((rate.discount for rate in self.curve), dtype=float)
         x = np.r_[0.0, taus]
         y = np.r_[0.0, np.log(discounts)]
         if tau <= x[-1]: value = np.interp(tau, x, y)

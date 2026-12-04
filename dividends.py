@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date as Date
 from abc import ABC, ABCMeta, abstractmethod
 
+from finance.interest import Interest
 from support.meta import RegistryMeta
 
 __version__ = "1.0.0"
@@ -27,7 +28,9 @@ nyse = calender.get_calendar("NYSE")
 
 
 class DividendError(Exception): pass
+class ArbitrageError(DividendError): pass
 class DatesError(DividendError): pass
+
 class Frequency(IntEnum): ANNUAL, SEMIANNUAL, QUARTERLY, MONTHLY, WEEKLY = (1, 2, 4, 12, 52)
 
 
@@ -56,11 +59,23 @@ class DividendsMeta(RegistryMeta, ABCMeta):
 @dataclass(frozen=True)
 class Dividends(ABC, metaclass=DividendsMeta):
     schedule: tuple[Dividend, ...]
+    interest: Interest
+    today: Date
+
+    def forward(self, spot, date):
+        dividends = self.present(date)
+        discount = self.interest.discount(date)
+        if spot <= dividends: raise ArbitrageError()
+        return (spot - dividends) / discount
+
+    def present(self, date):
+        function = lambda dividend: dividend.amount * self.interest.discount(dividend.date.pay)
+        return sum(function(dividend) for dividend in self.schedule if self.today < dividend.dates.ex <= date)
 
     @classmethod
-    def create(cls, start, stop, amount):
+    def create(cls, today, start, stop, /, amount, interest):
         schedule = tuple(Dividend(dates, amount) for dates in cls.dates(start, stop))
-        return cls(schedule)
+        return cls(schedule, interest, today)
 
     @classmethod
     @abstractmethod
