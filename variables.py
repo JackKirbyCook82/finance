@@ -33,8 +33,8 @@ class VariableError(Exception, metaclass=RegistryMeta): pass
 class TickerError(VariableError, register="ticker"): pass
 class ExpireError(VariableError, register="expire"): pass
 class StrikeError(VariableError, register="strike"): pass
-class StdMoneyError(VariableError, register="stdmoney"): pass
-class MoneynessError(VariableError, register="moneyness"): pass
+class ForwardSigmaError(VariableError, register="forwardsigma"): pass
+class SpotSigmaError(VariableError, register="spotsigma"): pass
 class TightnessError(VariableError, register="tightness"): pass
 class ActivityError(VariableError, register="activity"): pass
 class ZScoreError(VariableError, register="zscore"): pass
@@ -66,8 +66,8 @@ class DateVariable(Date, Variable):
 class TickerVariable(StrVariable, name="ticker"): pass
 class ExpireVariable(DateVariable, name="expire"): pass
 class StrikeVariable(NumVariable, name="strike"): pass
-class StdMoneyVariable(NumVariable, name="stdmoney"): pass
-class MoneynessVariable(NumVariable, name="moneyness"): pass
+class ForwardSigmaVariable(NumVariable, name="forwardsigma"): pass
+class SpotSigmaVariable(NumVariable, name="spotsigma"): pass
 class TightnessVariable(NumVariable, name="tightness"): pass
 class ActivityVariable(NumVariable, name="activity"): pass
 class ZScoreVariable(NumVariable, name="zscore"): pass
@@ -79,8 +79,8 @@ class Variables:
     Ticker = TickerVariable
     Expire = ExpireVariable
     Strike = StrikeVariable
-    StdMoney = StdMoneyVariable
-    Moneyness = MoneynessVariable
+    ForwardSigma = ForwardSigmaVariable
+    SpotSigma = SpotSigmaVariable
     Tightness = TightnessVariable
     Activity = ActivityVariable
     ZScore = ZScoreVariable
@@ -151,7 +151,8 @@ class Metric(float, ABC, metaclass=MetricMeta):
     def direction(self): return ">=" if type(self).upward else "<="
 
 
-class MoneynessMetric(Metric, label="Moneyness", variable=MoneynessVariable, upward=False, absolute=True): pass
+class ForwardSigmaMetric(Metric, label="ForwardSigma", variable=ForwardSigmaVariable, upward=False, absolute=True): pass
+class SpotSigmaMetric(Metric, label="SpotSigma", variable=SpotSigmaVariable, upward=False, absolute=True): pass
 class TightnessMetric(Metric, label="Tightness", variable=TightnessVariable, upward=False): pass
 class ActivityMetric(Metric, label="Activity", variable=ActivityVariable, upward=True): pass
 class MultipleMetric(Metric, label="Multiple", variable=MultipleVariable, upward=True): pass
@@ -250,9 +251,9 @@ class OSI:
         if isinstance(contents, cls): return contents
         if isinstance(contents, pd.Series): contents = contents.to_dict()
         elif hasattr(contents, "items"): contents = dict(contents.items())
-        if isinstance(contents, dict): instance = super().__call__(**{field.name: contents[field.name] for field in fields(cls)})
-        elif isinstance(contents, str): instance = super().__call__(*cls.parse(contents))
-        elif isinstance(contents, (list, tuple)): instance = super().__call__(*contents)
+        if isinstance(contents, dict): instance = cls(**{field.name: contents[field.name] for field in fields(cls)})
+        elif isinstance(contents, str): instance = cls(*cls.parse(contents))
+        elif isinstance(contents, (list, tuple)): instance = cls(*contents)
         else: raise CreateError()
         return instance
 
