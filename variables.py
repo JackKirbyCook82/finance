@@ -13,12 +13,13 @@ import pandas as pd
 from decimal import Decimal
 from abc import ABC, abstractmethod
 
+from operator import and_, or_
 from numpy.typing import NDArray
 from datetime import date as Date
 from types import SimpleNamespace
-from functools import cached_property
 from datetime import datetime as Datetime
 from dataclasses import dataclass, asdict, fields
+from functools import reduce, cached_property, singledispatchmethod
 
 from finance.enumerations import Enumerations
 from support.meta import RegistryMeta
@@ -144,8 +145,14 @@ class MetricMeta(RegistryMeta):
 
 class Metric(float, ABC, metaclass=MetricMeta):
     def __init_subclass__(cls, **kwargs): pass
-    def __call__(self, contents): return self.execute(contents)
     def __str__(self): return str(self.string)
+    def __call__(self, contents):
+        variable = str(self.variable.name)
+        if isinstance(contents, (pd.DataFrame, pd.Series)):
+            series = contents[variable] if isinstance(contents, pd.DataFrame) else contents
+            assert series.name == variable
+
+
 
     @property
     @abstractmethod
@@ -154,42 +161,48 @@ class Metric(float, ABC, metaclass=MetricMeta):
     def execute(self, dataframe): pass
 
 
-class ForwardMoneyMetric(Metric, label="ForwardMoney", variable=ForwardMoneyVariable):
+class DataframeMetric: pass
+
+
+class ForwardMoneyMetric(Metric, variable=ForwardMoneyVariable):
     @property
     def string(self): return f"|ForwardMoney| <= {float(self):.2f}"
-    def execute(self, dataframe): return np.isfinite(dataframe["forwardmoney"]) & (dataframe["forwardmoney"].abs() <= self)
+    @singledispatchmethod
+    def execute(self, contents): raise TypeError(type(contents))
+    @execute.register(pd.Series)
+    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class SpotMoneyMetric(Metric, label="SpotMoney", variable=SpotMoneyVariable):
+class SpotMoneyMetric(Metric, variable=SpotMoneyVariable):
     @property
     def string(self): return f"|SpotMoney| <= {float(self):.2f}"
-    def execute(self, dataframe): return np.isfinite(dataframe["spotmoney"]) & (dataframe["spotmoney"].abs() <= self)
+    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class ForwardSigmaMetric(Metric, label="ForwardSigma", variable=ForwardSigmaVariable):
+class ForwardSigmaMetric(Metric, variable=ForwardSigmaVariable):
     @property
     def string(self): return f"|ForwardSigma| <= {float(self):.2f}"
-    def execute(self, dataframe): return np.isfinite(dataframe["forwardsigma"]) & (dataframe["forwardsigma"].abs() <= self)
+    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class SpotSigmaMetric(Metric, label="SpotSigma", variable=SpotSigmaVariable):
+class SpotSigmaMetric(Metric, variable=SpotSigmaVariable):
     @property
     def string(self): return f"|SpotSigma| <= {float(self):.2f}"
-    def execute(self, dataframe): return np.isfinite(dataframe["spotsigma"]) & (dataframe["spotsigma"].abs() <= self)
+    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class TightnessMetric(Metric, label="Tightness", variable=TightnessVariable):
+class TightnessMetric(Metric, variable=TightnessVariable):
     @property
     def string(self): return f"Tightness <= {float(self):.2f}"
     def execute(self, dataframe): return dataframe["tightness"] <= self
 
-class ActivityMetric(Metric, label="Activity", variable=ActivityVariable):
+class ActivityMetric(Metric, variable=ActivityVariable):
     @property
     def string(self): return f"Activity >= {float(self):.2f}"
     def execute(self, dataframe): return dataframe["activity"] >= self
 
-class MultipleMetric(Metric, label="Multiple", variable=MultipleVariable, upward=True):
+class MultipleMetric(Metric, variable=MultipleVariable, upward=True):
     @property
     def string(self): return f"Multiple >= {float(self):.2f}"
     def execute(self, dataframe): return dataframe["multiple"] >= self
 
-class RatioMetric(Metric, label="Ratio", variable=RatioVariable, upward=True):
+class RatioMetric(Metric, variable=RatioVariable, upward=True):
     @property
     def string(self): return f"Ratio >= {float(self):.2f}"
     def execute(self, dataframe): return dataframe["ratio"] >= self
@@ -200,34 +213,34 @@ class Measure:
     values: NDArray[np.float32]
     metric: Metric
 
-#    def __str__(self):
-#        metric, title, direction, percentage = str(self.metric), str(self.metric.title), str(self.metric.direction), self.percentage
-#        return f"{title} {direction} {metric} [{self.minimum:+.2f} -> {self.maximum:+.2f}, {percentage.total:.0f}%, {percentage.vaild:.0f}%]"
+    def __str__(self):
+        metric, title, direction, percentage = str(self.metric), str(self.metric.title), str(self.metric.direction), self.percentage
+        return f"{title} {direction} {metric} [{self.minimum:+.2f} -> {self.maximum:+.2f}, {percentage.total:.0f}%, {percentage.vaild:.0f}%]"
 
-#    @cached_property
-#    def percentage(self):
-#        valid = self.population.passing / self.population.valid * 100 if self.population.valid else np.nan
-#        total = self.population.passing / self.population.total * 100 if self.population.total else np.nan
-#        return SimpleNamespace(valid=valid, total=total)
+    @cached_property
+    def percentage(self):
+        valid = self.population.passing / self.population.valid * 100 if self.population.valid else np.nan
+        total = self.population.passing / self.population.total * 100 if self.population.total else np.nan
+        return SimpleNamespace(valid=valid, total=total)
 
-#    @cached_property
-#    def population(self):
-#        if self.metric.upward: passing = self.values >= float(self.metric)
-#        else: passing = self.values <= float(self.metric)
-#        passing = np.count_nonzero(passing & np.isfinite(self.values))
-#        valid = np.isfinite(self.values).sum()
-#        total = len(self.values)
-#        return SimpleNamespace(passing=passing, valid=valid, total=total)
+    @cached_property
+    def population(self):
+        if self.metric.upward: passing = self.values >= float(self.metric)
+        else: passing = self.values <= float(self.metric)
+        passing = np.count_nonzero(passing & np.isfinite(self.values))
+        valid = np.isfinite(self.values).sum()
+        total = len(self.values)
+        return SimpleNamespace(passing=passing, valid=valid, total=total)
 
-#    @property
-#    def maximum(self):
-#        values = self.values[np.isfinite(self.values)]
-#        return values.max() if values.size else np.nan
+    @property
+    def maximum(self):
+        values = self.values[np.isfinite(self.values)]
+        return values.max() if values.size else np.nan
 
-#    @property
-#    def minimum(self):
-#        values = self.values[np.isfinite(self.values)]
-#        return values.min() if values.size else np.nan
+    @property
+    def minimum(self):
+        values = self.values[np.isfinite(self.values)]
+        return values.min() if values.size else np.nan
 
 
 class MetricsError(Exception): pass
@@ -249,22 +262,24 @@ class Metrics(tuple):
             setattr(instance, attribute, metric)
         return instance
 
-    def measure(self, dataframe):
-        pass
+    def measures(self, contents):
+        for metric in self:
+            name = str(metric.variable.name).lower()
+            if isinstance(contents, pd.DataFrame): values = contents[name].to_numpy()
+            elif isinstance(contents, pd.Series): values = contents.to_numpy()
+            elif isinstance(contents, list): values = np.array([getattr(content, name) for content in contents])
+            else: raise VariableError[name]()
+            if not metric.absolute: pass
+            else: values = np.abs(values)
+            yield Measure(values, metric)
 
-    def filter(self, dataframe):
-        pass
-
-#    def __call__(self, contents):
-#        for metric in self:
-#            name = str(metric.variable.name).lower()
-#            if isinstance(contents, pd.DataFrame): values = contents[name].to_numpy()
-#            elif isinstance(contents, pd.Series): values = contents.to_numpy()
-#            elif isinstance(contents, list): values = np.array([getattr(content, name) for content in contents])
-#            else: raise VariableError[name]()
-#            if not metric.absolute: pass
-#            else: values = np.abs(values)
-#            yield Measure(values, metric)
+    def filter(self, dataframe, /, method="and"):
+        assert isinstance(method, str) and str(method).lower() in ("and", "or")
+        method = str(method).lower()
+        mask = [metric(dataframe) for metric in self]
+        mask = reduce({"and": and_, "or": or_}[method], mask)
+        dataframe = dataframe.where(mask).dropna(how="all", inplace=False)
+        return dataframe
 
 
 class OSIError(Exception): pass
