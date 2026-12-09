@@ -10,19 +10,19 @@ Created on Weds May 27 2026
 import regex as re
 import numpy as np
 import pandas as pd
+from abc import ABC
 from decimal import Decimal
-from abc import ABC, abstractmethod
 
 from operator import and_, or_
 from numpy.typing import NDArray
 from datetime import date as Date
 from types import SimpleNamespace
 from datetime import datetime as Datetime
+from functools import reduce, cached_property
 from dataclasses import dataclass, asdict, fields
-from functools import reduce, cached_property, singledispatchmethod
 
+from support.meta import RegistryMeta, NamespaceMeta
 from finance.enumerations import Enumerations
-from support.meta import RegistryMeta
 
 __version__ = "1.0.0"
 __author__ = "Jack Kirby Cook"
@@ -136,75 +136,60 @@ class ExpireCollection(RangeCollection, variable=ExpireVariable): pass
 class StrikeCollection(RangeCollection, variable=StrikeVariable): pass
 
 
-class MetricMeta(RegistryMeta):
+class MetricMeta(RegistryMeta, NamespaceMeta):
     def __init__(cls, *args, **kwargs):
         variable = kwargs.get("variable", getattr(cls, "variable", None))
         super().__init__(*args, register=variable, **kwargs)
-        cls.variable = variable
 
 
-class Metric(float, ABC, metaclass=MetricMeta):
+class Metric(ABC, metaclass=MetricMeta, namespace={"variable": None, "string": None}):
     def __init_subclass__(cls, **kwargs): pass
-    def __str__(self): return str(self.string)
-    def __call__(self, contents):
-        variable = str(self.variable.name)
-        if isinstance(contents, (pd.DataFrame, pd.Series)):
-            series = contents[variable] if isinstance(contents, pd.DataFrame) else contents
-            assert series.name == variable
+    def __init__(self, value, /, variable, string):
+        self.__variable = variable
+        self.__string = string
+        self.__value = value
 
-
+    def __str__(self): return str(self.string).format(float(self))
+    def __float__(self): return float(self.value)
 
     @property
-    @abstractmethod
-    def string(self): pass
-    @abstractmethod
-    def execute(self, dataframe): pass
-
-
-class DataframeMetric: pass
-
-
-class ForwardMoneyMetric(Metric, variable=ForwardMoneyVariable):
+    def variable(self): return self.__variable
     @property
-    def string(self): return f"|ForwardMoney| <= {float(self):.2f}"
-    @singledispatchmethod
-    def execute(self, contents): raise TypeError(type(contents))
-    @execute.register(pd.Series)
+    def string(self): return self.__string
+    @property
+    def value(self): return self.__value
+
+
+#    def __str__(self): return f"{self.string.format(self)} [{self.minimum:+.2f} -> {self.maximum:+.2f}, {self.percentage.total:.0f}%, {self.percentage.vaild:.0f}%]"
+#    def __call__(self, contents):
+#        assert isinstance(contents, (pd.DataFrame, pd.Series))
+#        variable = str(type(self).variable.name)
+#        series = contents[variable] if isinstance(contents, pd.DataFrame) else contents
+#        return self.execute(series)
+
+
+class ForwardMoneyMetric(Metric, variable=ForwardMoneyVariable, string="|ForwardMoney| <= {:.2f}"):
     def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class SpotMoneyMetric(Metric, variable=SpotMoneyVariable):
-    @property
-    def string(self): return f"|SpotMoney| <= {float(self):.2f}"
+class SpotMoneyMetric(Metric, variable=SpotMoneyVariable, string="|SpotMoney| <= {:.2f}"):
     def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class ForwardSigmaMetric(Metric, variable=ForwardSigmaVariable):
-    @property
-    def string(self): return f"|ForwardSigma| <= {float(self):.2f}"
+class ForwardSigmaMetric(Metric, variable=ForwardSigmaVariable, string="|ForwardSigma| <= {:.2f}"):
     def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class SpotSigmaMetric(Metric, variable=SpotSigmaVariable):
-    @property
-    def string(self): return f"|SpotSigma| <= {float(self):.2f}"
+class SpotSigmaMetric(Metric, variable=SpotSigmaVariable, string="|SpotSigma| <= {:.2f}"):
     def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
 
-class TightnessMetric(Metric, variable=TightnessVariable):
-    @property
-    def string(self): return f"Tightness <= {float(self):.2f}"
+class TightnessMetric(Metric, variable=TightnessVariable, string="Tightness <= {:.2f}"):
     def execute(self, dataframe): return dataframe["tightness"] <= self
 
-class ActivityMetric(Metric, variable=ActivityVariable):
-    @property
-    def string(self): return f"Activity >= {float(self):.2f}"
+class ActivityMetric(Metric, variable=ActivityVariable, string="Activity >= {:.2f}"):
     def execute(self, dataframe): return dataframe["activity"] >= self
 
-class MultipleMetric(Metric, variable=MultipleVariable, upward=True):
-    @property
-    def string(self): return f"Multiple >= {float(self):.2f}"
+class MultipleMetric(Metric, variable=MultipleVariable, string="Multiple >= {:.2f}"):
     def execute(self, dataframe): return dataframe["multiple"] >= self
 
-class RatioMetric(Metric, variable=RatioVariable, upward=True):
-    @property
-    def string(self): return f"Ratio >= {float(self):.2f}"
+class RatioMetric(Metric, variable=RatioVariable, string="Ratio >= {:.2f}"):
     def execute(self, dataframe): return dataframe["ratio"] >= self
 
 
