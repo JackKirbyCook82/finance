@@ -13,12 +13,12 @@ import pandas as pd
 from abc import ABC
 from decimal import Decimal
 
-from operator import and_, or_
+from enum import Enum
 from numpy.typing import NDArray
 from datetime import date as Date
 from types import SimpleNamespace
+from functools import cached_property
 from datetime import datetime as Datetime
-from functools import reduce, cached_property
 from dataclasses import dataclass, asdict, fields
 
 from support.meta import RegistryMeta, NamespaceMeta
@@ -136,16 +136,19 @@ class ExpireCollection(RangeCollection, variable=ExpireVariable): pass
 class StrikeCollection(RangeCollection, variable=StrikeVariable): pass
 
 
+class Direction(Enum): UPPER, LOWER = range(2)
 class MetricMeta(RegistryMeta, NamespaceMeta):
     def __init__(cls, *args, **kwargs):
         variable = kwargs.get("variable", getattr(cls, "variable", None))
         super().__init__(*args, register=variable, **kwargs)
 
 
-class Metric(ABC, metaclass=MetricMeta, namespace={"variable": None, "string": None}):
+class Metric(ABC, metaclass=MetricMeta, namespace={"variable": None, "string": None, "direction": None, "absolute": False}):
     def __init_subclass__(cls, **kwargs): pass
-    def __init__(self, value, /, variable, string):
+    def __init__(self, value, /, variable, string, direction, absolute):
         self.__variable = variable
+        self.__direction = direction
+        self.__absolute = absolute
         self.__string = string
         self.__value = value
 
@@ -155,77 +158,23 @@ class Metric(ABC, metaclass=MetricMeta, namespace={"variable": None, "string": N
     @property
     def variable(self): return self.__variable
     @property
+    def direction(self): return self.__direction
+    @property
+    def absolute(self): return self.__absolute
+    @property
     def string(self): return self.__string
     @property
     def value(self): return self.__value
 
 
-#    def __str__(self): return f"{self.string.format(self)} [{self.minimum:+.2f} -> {self.maximum:+.2f}, {self.percentage.total:.0f}%, {self.percentage.vaild:.0f}%]"
-#    def __call__(self, contents):
-#        assert isinstance(contents, (pd.DataFrame, pd.Series))
-#        variable = str(type(self).variable.name)
-#        series = contents[variable] if isinstance(contents, pd.DataFrame) else contents
-#        return self.execute(series)
-
-
-class ForwardMoneyMetric(Metric, variable=ForwardMoneyVariable, string="|ForwardMoney| <= {:.2f}"):
-    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
-
-class SpotMoneyMetric(Metric, variable=SpotMoneyVariable, string="|SpotMoney| <= {:.2f}"):
-    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
-
-class ForwardSigmaMetric(Metric, variable=ForwardSigmaVariable, string="|ForwardSigma| <= {:.2f}"):
-    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
-
-class SpotSigmaMetric(Metric, variable=SpotSigmaVariable, string="|SpotSigma| <= {:.2f}"):
-    def execute(self, series): return np.isfinite(series) & (series.abs() <= self)
-
-class TightnessMetric(Metric, variable=TightnessVariable, string="Tightness <= {:.2f}"):
-    def execute(self, dataframe): return dataframe["tightness"] <= self
-
-class ActivityMetric(Metric, variable=ActivityVariable, string="Activity >= {:.2f}"):
-    def execute(self, dataframe): return dataframe["activity"] >= self
-
-class MultipleMetric(Metric, variable=MultipleVariable, string="Multiple >= {:.2f}"):
-    def execute(self, dataframe): return dataframe["multiple"] >= self
-
-class RatioMetric(Metric, variable=RatioVariable, string="Ratio >= {:.2f}"):
-    def execute(self, dataframe): return dataframe["ratio"] >= self
-
-
-@dataclass
-class Measure:
-    values: NDArray[np.float32]
-    metric: Metric
-
-    def __str__(self):
-        metric, title, direction, percentage = str(self.metric), str(self.metric.title), str(self.metric.direction), self.percentage
-        return f"{title} {direction} {metric} [{self.minimum:+.2f} -> {self.maximum:+.2f}, {percentage.total:.0f}%, {percentage.vaild:.0f}%]"
-
-    @cached_property
-    def percentage(self):
-        valid = self.population.passing / self.population.valid * 100 if self.population.valid else np.nan
-        total = self.population.passing / self.population.total * 100 if self.population.total else np.nan
-        return SimpleNamespace(valid=valid, total=total)
-
-    @cached_property
-    def population(self):
-        if self.metric.upward: passing = self.values >= float(self.metric)
-        else: passing = self.values <= float(self.metric)
-        passing = np.count_nonzero(passing & np.isfinite(self.values))
-        valid = np.isfinite(self.values).sum()
-        total = len(self.values)
-        return SimpleNamespace(passing=passing, valid=valid, total=total)
-
-    @property
-    def maximum(self):
-        values = self.values[np.isfinite(self.values)]
-        return values.max() if values.size else np.nan
-
-    @property
-    def minimum(self):
-        values = self.values[np.isfinite(self.values)]
-        return values.min() if values.size else np.nan
+class ForwardMoneyMetric(Metric, variable=ForwardMoneyVariable, string="|ForwardMoney| <= {:.2f}", direction=Direction.LOWER, absolute=True): pass
+class SpotMoneyMetric(Metric, variable=SpotMoneyVariable, string="|SpotMoney| <= {:.2f}", direction=Direction.LOWER, absolute=True): pass
+class ForwardSigmaMetric(Metric, variable=ForwardSigmaVariable, string="|ForwardSigma| <= {:.2f}", direction=Direction.LOWER, absolute=True): pass
+class SpotSigmaMetric(Metric, variable=SpotSigmaVariable, string="|SpotSigma| <= {:.2f}", direction=Direction.LOWER, absolute=True): pass
+class TightnessMetric(Metric, variable=TightnessVariable, string="Tightness <= {:.2f}", direction=Direction.LOWER): pass
+class ActivityMetric(Metric, variable=ActivityVariable, string="Activity >= {:.2f}", direction=Direction.UPPER): pass
+class MultipleMetric(Metric, variable=MultipleVariable, string="Multiple >= {:.2f}", direction=Direction.UPPER): pass
+class RatioMetric(Metric, variable=RatioVariable, string="Ratio >= {:.2f}", direction=Direction.UPPER): pass
 
 
 class MetricsError(Exception): pass
@@ -247,7 +196,7 @@ class Metrics(tuple):
             setattr(instance, attribute, metric)
         return instance
 
-    def measures(self, contents):
+    def __call__(self, contents):
         for metric in self:
             name = str(metric.variable.name).lower()
             if isinstance(contents, pd.DataFrame): values = contents[name].to_numpy()
@@ -258,13 +207,40 @@ class Metrics(tuple):
             else: values = np.abs(values)
             yield Measure(values, metric)
 
-    def filter(self, dataframe, /, method="and"):
-        assert isinstance(method, str) and str(method).lower() in ("and", "or")
-        method = str(method).lower()
-        mask = [metric(dataframe) for metric in self]
-        mask = reduce({"and": and_, "or": or_}[method], mask)
-        dataframe = dataframe.where(mask).dropna(how="all", inplace=False)
-        return dataframe
+
+@dataclass
+class Measure:
+    values: NDArray[np.float32]
+    metric: Metric
+
+    def __str__(self):
+        return f"{str(self.metric)} [{self.minimum:+.2f} -> {self.maximum:+.2f}, {self.percentage.total:.0f}%, {self.percentage.vaild:.0f}%]"
+
+    @cached_property
+    def percentage(self):
+        valid = self.population.passing / self.population.valid * 100 if self.population.valid else np.nan
+        total = self.population.passing / self.population.total * 100 if self.population.total else np.nan
+        return SimpleNamespace(valid=valid, total=total)
+
+    @cached_property
+    def population(self):
+        if self.metric.direction == Direction.UPPER: passing = self.values >= float(self.metric)
+        elif self.metric.direction == Direction.LOWER: passing = self.values <= float(self.metric)
+        else: raise ValueError(self.metric.direction)
+        passing = np.count_nonzero(passing & np.isfinite(self.values))
+        valid = np.isfinite(self.values).sum()
+        total = len(self.values)
+        return SimpleNamespace(passing=passing, valid=valid, total=total)
+
+    @property
+    def maximum(self):
+        values = self.values[np.isfinite(self.values)]
+        return values.max() if values.size else np.nan
+
+    @property
+    def minimum(self):
+        values = self.values[np.isfinite(self.values)]
+        return values.min() if values.size else np.nan
 
 
 class OSIError(Exception): pass
